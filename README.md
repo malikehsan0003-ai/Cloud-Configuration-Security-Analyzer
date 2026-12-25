@@ -1,5 +1,7 @@
 # CloudGuard — Cloud, .env & GitHub Repo Security Scanner
 
+**Live Demo:** [https://cloudguard-security-scanner.onrender.com](https://cloudguard-security-scanner.onrender.com)
+
 ![CloudGuard Showcase Banner](./assets/cloudguard-banner.jpg)
 
 A full-stack, zero-cost **DevSecOps Security Scanner & Web Dashboard** built with **Node.js, Express, Helmet, and Jest**. Scan **`.env` files, `Dockerfile`, `docker-compose.yml`, Kubernetes YAML, Terraform, Cloud JSON configs, and public GitHub repositories** for leaked secrets and misconfigurations in seconds.
