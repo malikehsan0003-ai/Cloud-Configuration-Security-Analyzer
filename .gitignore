@@ -3,4 +3,13 @@ coverage/
 health-check.log
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service-account*.json
+dist/
+build/
+.DS_Store
 *.log

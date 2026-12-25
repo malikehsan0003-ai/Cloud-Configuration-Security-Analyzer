@@ -4,13 +4,13 @@
 # ─────────────────────────────────────────────────────────────
 
 # ── Stage 1: Install dependencies ──────────────────────────
-FROM node:18-alpine AS deps
+FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev
 
 # ── Stage 2: Production image ─────────────────────────────
-FROM node:18-alpine AS production
+FROM node:20-alpine AS production
 WORKDIR /app
 
 # Security: run as non-root user

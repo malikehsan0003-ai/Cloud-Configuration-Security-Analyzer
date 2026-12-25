@@ -5,6 +5,7 @@ const path = require('path');
 const rateLimit = require('express-rate-limit');
 
 const apiRoutes = require('./routes/api');
+const scannerRoutes = require('./routes/scanner');
 const healthRoutes = require('./routes/health');
 const reportRoutes = require('./routes/report');
 const errorHandler = require('./middleware/errorHandler');
@@ -40,6 +41,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/samples', express.static(path.join(__dirname, '..', 'samples')));
 
 app.use('/api', apiRoutes);
+app.use('/api/scan', scannerRoutes);
 app.use('/health', healthRoutes);
 app.use('/api/report', reportRoutes);
 

@@ -1,785 +1,296 @@
-(function () {
-  'use strict';
+(() => {
+  let lastResult = null;
+  let activeFilter = 'ALL';
+  let samples = [];
+  let recommendedGitignore = '';
 
-  // DOM Elements
-  const dropZone = document.getElementById('dropZone');
-  const fileInput = document.getElementById('fileInput');
-  const errorMsg = document.getElementById('errorMsg');
-  const loadingMsg = document.getElementById('loadingMsg');
-  const uploadSection = document.getElementById('uploadSection');
-  const resultsSection = document.getElementById('resultsSection');
-  const findingsContainer = document.getElementById('findingsContainer');
-  const statusDot = document.getElementById('statusDot');
-  const statusText = document.getElementById('statusText');
+  const $ = (id) => document.getElementById(id);
 
-  const filterSeverity = document.getElementById('filterSeverity');
-  const filterStatus = document.getElementById('filterStatus');
-  const filterResourceType = document.getElementById('filterResourceType');
-  const searchInput = document.getElementById('searchInput');
-  const searchClear = document.getElementById('searchClear');
+  function escapeHtml(str = '') {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
-  const btnRisky = document.getElementById('btnRisky');
-  const btnSafe = document.getElementById('btnSafe');
-  const btnMalformed = document.getElementById('btnMalformed');
-  const btnExportJSON = document.getElementById('btnExportJSON');
-  const btnExportCSV = document.getElementById('btnExportCSV');
-  const btnNewScan = document.getElementById('btnNewScan');
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
 
-  // Input Tabs & Previews
-  const tabFileUpload = document.getElementById('tabFileUpload');
-  const tabRawJson = document.getElementById('tabRawJson');
-  const dropZoneContainer = document.getElementById('dropZoneContainer');
-  const rawJsonContainer = document.getElementById('rawJsonContainer');
-  const filePreviewBar = document.getElementById('filePreviewBar');
-  const previewFileName = document.getElementById('previewFileName');
-  const previewFileSize = document.getElementById('previewFileSize');
-  const btnAnalyzeSelected = document.getElementById('btnAnalyzeSelected');
-  const btnClearSelected = document.getElementById('btnClearSelected');
-  const rawJsonInput = document.getElementById('rawJsonInput');
-  const btnAnalyzeRaw = document.getElementById('btnAnalyzeRaw');
-  const btnClearRaw = document.getElementById('btnClearRaw');
-  const btnPasteSample = document.getElementById('btnPasteSample');
-
-  // Executive Overview & Summary Elements
-  const postureScore = document.getElementById('postureScore');
-  const scoreCircleFill = document.getElementById('scoreCircleFill');
-  const postureGrade = document.getElementById('postureGrade');
-  const postureDesc = document.getElementById('postureDesc');
-  const metaAnalysisId = document.getElementById('metaAnalysisId');
-  const btnCopyAnalysisId = document.getElementById('btnCopyAnalysisId');
-  const metaTimestamp = document.getElementById('metaTimestamp');
-  const metaResourceTypes = document.getElementById('metaResourceTypes');
-
-  const distCrit = document.getElementById('distCrit');
-  const distHigh = document.getElementById('distHigh');
-  const distMed = document.getElementById('distMed');
-  const distLow = document.getElementById('distLow');
-  const distInfo = document.getElementById('distInfo');
-  const distLegend = document.getElementById('distLegend');
-
-  const sumTotal = document.getElementById('sumTotal');
-  const sumCritical = document.getElementById('sumCritical');
-  const sumHigh = document.getElementById('sumHigh');
-  const sumMedium = document.getElementById('sumMedium');
-  const sumLow = document.getElementById('sumLow');
-  const sumInfo = document.getElementById('sumInfo');
-  const summaryStrip = document.getElementById('summaryStrip');
-
-  const btnViewCards = document.getElementById('btnViewCards');
-  const btnViewTable = document.getElementById('btnViewTable');
-  const resultsCount = document.getElementById('resultsCount');
-  const btnExpandAll = document.getElementById('btnExpandAll');
-  const btnCollapseAll = document.getElementById('btnCollapseAll');
-  const toastContainer = document.getElementById('toastContainer');
-
-  let currentResult = null;
-  let selectedFile = null;
-  let currentViewMode = 'cards'; // 'cards' | 'table'
-
-  // Server Health Polling
-  async function checkHealth() {
-    try {
-      const res = await fetch('/health');
-      if (res.ok) {
-        statusDot.className = 'status-dot healthy';
-        statusText.textContent = 'Engine Online';
-      } else {
-        statusDot.className = 'status-dot error';
-        statusText.textContent = 'Degraded';
-      }
-    } catch {
-      statusDot.className = 'status-dot error';
-      statusText.textContent = 'Offline';
+  function setStatus(msg, isError = false) {
+    const el = $('status-bar');
+    if (!msg) {
+      el.classList.add('hidden');
+      return;
     }
-  }
-  checkHealth();
-  setInterval(checkHealth, 30000);
-
-  // Tab Switching
-  if (tabFileUpload && tabRawJson) {
-    tabFileUpload.addEventListener('click', () => {
-      tabFileUpload.classList.add('active');
-      tabRawJson.classList.remove('active');
-      dropZoneContainer.hidden = false;
-      rawJsonContainer.hidden = true;
-    });
-
-    tabRawJson.addEventListener('click', () => {
-      tabRawJson.classList.add('active');
-      tabFileUpload.classList.remove('active');
-      rawJsonContainer.hidden = false;
-      dropZoneContainer.hidden = true;
-    });
+    el.textContent = msg;
+    el.classList.toggle('error', isError);
+    el.classList.remove('hidden');
   }
 
-  // File Drop Handlers
-  dropZone.addEventListener('click', (e) => {
-    if (e.target.closest('#filePreviewBar') || e.target === fileInput) return;
-    fileInput.value = '';
-    fileInput.click();
+  function downloadFile(name, content, type = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Tabs
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab').forEach((t) => {
+        const active = t === btn;
+        t.classList.toggle('active', active);
+        t.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.tab-pane').forEach((p) => {
+        p.classList.toggle('active', p.id === `tab-${target}`);
+      });
+      setStatus('');
+    });
   });
 
-  fileInput.addEventListener('click', (e) => {
-    e.stopPropagation();
-  });
-
-  dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('drag-over');
-  });
-
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
-
-  dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-    const file = e.dataTransfer.files[0];
-    if (file) handleFileSelected(file);
-  });
-
-  fileInput.addEventListener('change', () => {
-    const file = fileInput.files[0];
-    if (file) handleFileSelected(file);
-  });
-
-  function handleFileSelected(file) {
-    if (!file) return;
-    selectedFile = file;
-    if (previewFileName && previewFileSize) {
-      previewFileName.textContent = file.name;
-      previewFileSize.textContent = formatBytes(file.size);
-      if (filePreviewBar) filePreviewBar.hidden = false;
-    }
-    uploadFile(file);
-  }
-
-  if (btnClearSelected) {
-    btnClearSelected.addEventListener('click', (e) => {
-      e.stopPropagation();
-      selectedFile = null;
-      fileInput.value = '';
-      filePreviewBar.hidden = true;
-    });
-  }
-
-  if (btnAnalyzeSelected) {
-    btnAnalyzeSelected.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (selectedFile) uploadFile(selectedFile);
-    });
-  }
-
-  // Raw JSON Handlers
-  if (btnPasteSample) {
-    btnPasteSample.addEventListener('click', async () => {
-      try {
-        const res = await fetch('/samples/risky-config.json');
-        const text = await res.text();
-        rawJsonInput.value = text;
-        showToast('Sample configuration loaded into editor');
-      } catch {
-        showToast('Failed to load sample');
-      }
-    });
-  }
-
-  if (btnClearRaw) {
-    btnClearRaw.addEventListener('click', () => {
-      rawJsonInput.value = '';
-    });
-  }
-
-  if (btnAnalyzeRaw) {
-    btnAnalyzeRaw.addEventListener('click', async () => {
-      const content = rawJsonInput.value.trim();
-      if (!content) {
-        showError('Please paste a valid JSON configuration payload.');
-        return;
-      }
-      hideMsg();
-      showLoading();
-
-      try {
-        const res = await fetch('/api/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: content,
-        });
-        const data = await res.json();
-        hideLoading();
-
-        if (!res.ok) {
-          showError(data.error || 'Analysis failed. Check your JSON format.');
-          return;
-        }
-        showResults(data);
-      } catch {
-        hideLoading();
-        showError('Network error while analyzing configuration. Is the server running?');
-      }
-    });
-  }
-
-  // File Upload via API
-  async function uploadFile(file) {
-    if (!file) return;
-    selectedFile = file;
-    hideMsg();
-    showLoading();
-
-    const formData = new FormData();
-    formData.append('config_file', file);
-
+  // Load 1-click Demo Presets
+  async function loadSamples() {
     try {
-      const res = await fetch('/api/analyze', { method: 'POST', body: formData });
+      const res = await fetch('/api/scan/samples');
+      if (!res.ok) return;
       const data = await res.json();
-      hideLoading();
+      samples = data.samples || [];
+      recommendedGitignore = data.recommendedGitignore || '';
 
-      if (!res.ok) {
-        showError(data.error || 'Analysis failed. Please check the file contents.', data.details);
-        return;
-      }
-      showResults(data);
-    } catch {
-      hideLoading();
-      showError('Network error. Is the server running?');
-    }
+      const wrap = $('sample-chips');
+      wrap.innerHTML = '';
+      samples.forEach((s) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.textContent = s.label;
+        btn.addEventListener('click', () => {
+          $('file-name-input').value = s.fileName;
+          $('config-textarea').value = s.content;
+          runTextScan();
+        });
+        wrap.appendChild(btn);
+      });
+    } catch {}
   }
 
-  // Sample Configurations
-  btnRisky.addEventListener('click', () => loadSample('/samples/risky-config.json'));
-  btnSafe.addEventListener('click', () => loadSample('/samples/safe-config.json'));
-  btnMalformed.addEventListener('click', () => loadSample('/samples/malformed.json'));
+  // File Upload
+  $('config-file-input').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 350_000) {
+      setStatus('File too large (max 350 KB).', true);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      $('file-name-input').value = file.name;
+      $('config-textarea').value = String(reader.result || '');
+      showToast(`Loaded ${file.name}`);
+    };
+    reader.readAsText(file);
+  });
 
-  async function loadSample(path) {
-    hideMsg();
-    showLoading();
+  $('clear-input-btn').addEventListener('click', () => {
+    $('config-textarea').value = '';
+    setStatus('');
+  });
 
+  // Run Scans
+  async function runTextScan() {
+    const content = $('config-textarea').value;
+    const fileName = $('file-name-input').value.trim() || 'pasted-config';
+    if (!content.trim()) {
+      setStatus('Please paste configuration content or click a demo chip first.', true);
+      return;
+    }
+    setStatus('Scanning for leaked secrets and misconfigurations...');
+    $('scan-text-btn').disabled = true;
     try {
-      const sampleRes = await fetch(path);
-      const raw = await sampleRes.text();
-
-      const res = await fetch('/api/analyze', {
+      const res = await fetch('/api/scan/text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: raw,
+        body: JSON.stringify({ content, fileName }),
       });
       const data = await res.json();
-      hideLoading();
-
-      if (!res.ok) {
-        showError(data.error || 'Analysis failed.');
-        return;
-      }
-      showResults(data);
-    } catch {
-      hideLoading();
-      showError('Network error. Is the server running?');
+      if (!res.ok) throw new Error(data.error || 'Scan failed');
+      setStatus('');
+      renderResults(data);
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      $('scan-text-btn').disabled = false;
     }
   }
 
-  // Show Results Dashboard
-  function showResults(result) {
-    currentResult = result;
-    uploadSection.hidden = true;
-    resultsSection.hidden = false;
-
-    // Reset filters
-    filterSeverity.value = 'ALL';
-    filterStatus.value = 'ALL';
-    if (searchInput) searchInput.value = '';
-    if (searchClear) searchClear.hidden = true;
-
-    // Update summary counters
-    updateSummaryCounters();
-
-    // Populate metadata
-    if (metaAnalysisId) metaAnalysisId.textContent = result.analysisId.slice(0, 8);
-    if (metaTimestamp) metaTimestamp.textContent = new Date(result.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if (metaResourceTypes) {
-      const rTypes = result.summary.resourceTypes || [];
-      metaResourceTypes.textContent = `${rTypes.length} categories`;
+  async function runGitHubScan(urlOverride) {
+    const repoUrl = (urlOverride ?? $('github-url-input').value).trim();
+    if (!repoUrl) {
+      setStatus('Please enter a public GitHub repository URL.', true);
+      return;
     }
-
-    // Populate Resource Types dropdown
-    if (filterResourceType) {
-      const rTypes = result.summary.resourceTypes || [];
-      filterResourceType.innerHTML = '<option value="ALL">All Resources</option>' +
-        rTypes.map(rt => `<option value="${escapeHtml(rt)}">${escapeHtml(rt)}</option>`).join('');
-    }
-
-    // Calculate & render Posture Score
-    renderPostureScore();
-
-    // Render findings
-    renderFindings();
-
-    // Scroll smoothly to results
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast(`Analysis completed: ${result.summary.total} findings evaluated`);
-  }
-
-  // Update Summary Counters
-  function updateSummaryCounters() {
-    if (!currentResult) return;
-    const findings = currentResult.findings;
-
-    const critCount = findings.filter(f => f.severity === 'CRITICAL' && f.status === 'OPEN').length;
-    const highCount = findings.filter(f => f.severity === 'HIGH' && f.status === 'OPEN').length;
-    const medCount = findings.filter(f => f.severity === 'MEDIUM' && f.status === 'OPEN').length;
-    const lowCount = findings.filter(f => f.severity === 'LOW' && f.status === 'OPEN').length;
-    const infoCount = findings.filter(f => f.severity === 'INFO' && f.status === 'OPEN').length;
-    const openTotal = findings.filter(f => f.status === 'OPEN').length;
-
-    sumTotal.textContent = findings.length;
-    sumCritical.textContent = findings.filter(f => f.severity === 'CRITICAL').length;
-    sumHigh.textContent = findings.filter(f => f.severity === 'HIGH').length;
-    sumMedium.textContent = findings.filter(f => f.severity === 'MEDIUM').length;
-    sumLow.textContent = findings.filter(f => f.severity === 'LOW').length;
-    sumInfo.textContent = findings.filter(f => f.severity === 'INFO').length;
-
-    // Severity Distribution Bar
-    const total = findings.length;
-    if (total > 0) {
-      const pCrit = ((findings.filter(f => f.severity === 'CRITICAL').length / total) * 100).toFixed(1);
-      const pHigh = ((findings.filter(f => f.severity === 'HIGH').length / total) * 100).toFixed(1);
-      const pMed = ((findings.filter(f => f.severity === 'MEDIUM').length / total) * 100).toFixed(1);
-      const pLow = ((findings.filter(f => f.severity === 'LOW').length / total) * 100).toFixed(1);
-      const pInfo = ((findings.filter(f => f.severity === 'INFO').length / total) * 100).toFixed(1);
-
-      distCrit.style.width = `${pCrit}%`;
-      distHigh.style.width = `${pHigh}%`;
-      distMed.style.width = `${pMed}%`;
-      distLow.style.width = `${pLow}%`;
-      distInfo.style.width = `${pInfo}%`;
-      distLegend.textContent = `${total} Total Findings (${openTotal} Open / ${total - openTotal} Resolved)`;
-    } else {
-      distCrit.style.width = '0%';
-      distHigh.style.width = '0%';
-      distMed.style.width = '0%';
-      distLow.style.width = '0%';
-      distInfo.style.width = '0%';
-      distLegend.textContent = '100% Compliant — Zero Findings Detected';
+    $('github-url-input').value = repoUrl;
+    setStatus(`Scanning public files in ${repoUrl}...`);
+    $('scan-github-btn').disabled = true;
+    try {
+      const res = await fetch('/api/scan/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoUrl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'GitHub scan failed');
+      setStatus('');
+      renderResults(data);
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      $('scan-github-btn').disabled = false;
     }
   }
 
-  // Posture Score Calculation
-  function renderPostureScore() {
-    if (!currentResult) return;
-    const findings = currentResult.findings;
-
-    // Base score 100, open findings deduct points
-    let score = 100;
-    findings.forEach(f => {
-      if (f.status === 'OPEN') {
-        if (f.severity === 'CRITICAL') score -= 28;
-        else if (f.severity === 'HIGH') score -= 16;
-        else if (f.severity === 'MEDIUM') score -= 8;
-        else if (f.severity === 'LOW') score -= 3;
-      }
-    });
-
-    score = Math.max(0, Math.min(100, Math.round(score)));
-
-    postureScore.textContent = score;
-
-    // Circle circumference for r=42: 2 * PI * 42 ~= 263.89
-    const circumference = 264;
-    const offset = circumference - (score / 100) * circumference;
-    scoreCircleFill.style.strokeDashoffset = offset;
-
-    if (score >= 85) {
-      scoreCircleFill.style.stroke = '#10b981';
-      postureGrade.className = 'score-grade-badge grade-secure';
-      postureGrade.textContent = score === 100 ? 'GOLDEN BASELINE' : 'HARDENED';
-      postureDesc.textContent = 'Zero critical security exposures found. Configuration adheres to cloud security best practices.';
-    } else if (score >= 60) {
-      scoreCircleFill.style.stroke = '#eab308';
-      postureGrade.className = 'score-grade-badge grade-moderate';
-      postureGrade.textContent = 'ELEVATED RISK';
-      postureDesc.textContent = 'Moderate misconfigurations detected. Remediation recommended before deploying to production.';
-    } else {
-      scoreCircleFill.style.stroke = '#f43f5e';
-      postureGrade.className = 'score-grade-badge grade-critical';
-      postureGrade.textContent = 'CRITICAL EXPOSURE';
-      postureDesc.textContent = 'Immediate attention required! Severe vulnerabilities (e.g. public storage or root wildcard access) detected.';
-    }
-  }
-
-  // Copy Analysis ID
-  if (btnCopyAnalysisId) {
-    btnCopyAnalysisId.addEventListener('click', () => {
-      if (currentResult) {
-        navigator.clipboard.writeText(currentResult.analysisId);
-        showToast('Analysis ID copied to clipboard');
-      }
-    });
-  }
-
-  // Summary Cards Quick Filtering
-  summaryStrip.querySelectorAll('.summary-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const sev = card.getAttribute('data-sev');
-      if (!sev) return;
-      filterSeverity.value = sev;
-
-      summaryStrip.querySelectorAll('.summary-card').forEach(c => c.classList.remove('active-filter'));
-      card.classList.add('active-filter');
-
-      renderFindings();
-    });
+  $('scan-text-btn').addEventListener('click', runTextScan);
+  $('github-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    runGitHubScan();
+  });
+  document.querySelectorAll('.gh-demo').forEach((btn) => {
+    btn.addEventListener('click', () => runGitHubScan(btn.dataset.repo));
   });
 
-  // Search Input Handlers
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      if (searchClear) searchClear.hidden = !searchInput.value;
-      renderFindings();
-    });
-  }
-  if (searchClear) {
-    searchClear.addEventListener('click', () => {
-      searchInput.value = '';
-      searchClear.hidden = true;
-      renderFindings();
-    });
-  }
+  // Render Dashboard
+  function renderResults(data) {
+    lastResult = data;
+    if (data.recommendedGitignore) recommendedGitignore = data.recommendedGitignore;
+    activeFilter = 'ALL';
+    syncFilterButtons();
 
-  // Filter dropdown listeners
-  filterSeverity.addEventListener('change', () => {
-    summaryStrip.querySelectorAll('.summary-card').forEach(c => {
-      c.classList.toggle('active-filter', c.getAttribute('data-sev') === filterSeverity.value);
-    });
-    renderFindings();
-  });
+    $('results-section').classList.remove('hidden');
 
-  filterStatus.addEventListener('change', renderFindings);
-  if (filterResourceType) filterResourceType.addEventListener('change', renderFindings);
+    const score = data.score ?? 100;
+    const circumference = 314.16;
+    const ring = $('score-ring');
+    const color = score >= 85 ? '#10b981' : score >= 65 ? '#eab308' : score >= 45 ? '#f97316' : '#ef4444';
+    ring.style.stroke = color;
+    ring.style.strokeDashoffset = String(circumference * (1 - score / 100));
 
-  // View Switch (Cards vs Table)
-  if (btnViewCards && btnViewTable) {
-    btnViewCards.addEventListener('click', () => {
-      currentViewMode = 'cards';
-      btnViewCards.classList.add('active');
-      btnViewTable.classList.remove('active');
-      renderFindings();
-    });
+    $('score-value').textContent = String(score);
+    const gradeEl = $('score-grade');
+    gradeEl.textContent = `Grade ${data.grade || 'A'}`;
+    gradeEl.style.color = color;
 
-    btnViewTable.addEventListener('click', () => {
-      currentViewMode = 'table';
-      btnViewTable.classList.add('active');
-      btnViewCards.classList.remove('active');
-      renderFindings();
-    });
+    $('scan-target-label').textContent = data.target || 'Scan target';
+    const filesEl = $('scanned-files-list');
+    filesEl.innerHTML = (data.scannedFiles || [])
+      .map((f) => `<span class="file-pill">${escapeHtml(f)}</span>`)
+      .join('');
+
+    const sev = data.summary?.bySeverity || {};
+    $('count-critical').textContent = String(sev.CRITICAL || 0);
+    $('count-high').textContent = String(sev.HIGH || 0);
+    $('count-medium').textContent = String(sev.MEDIUM || 0);
+    $('count-low').textContent = String(sev.LOW || 0);
+    $('total-findings-badge').textContent = `${data.summary?.total || 0} findings`;
+
+    renderFindingsList();
+    $('results-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  // Expand / Collapse All
-  if (btnExpandAll) {
-    btnExpandAll.addEventListener('click', () => {
-      document.querySelectorAll('.finding-details-toggle').forEach(el => el.classList.remove('collapsed'));
-    });
-  }
-  if (btnCollapseAll) {
-    btnCollapseAll.addEventListener('click', () => {
-      document.querySelectorAll('.finding-details-toggle').forEach(el => el.classList.add('collapsed'));
+  function syncFilterButtons() {
+    document.querySelectorAll('.filter-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.filter === activeFilter);
     });
   }
 
-  // Filter & Render Findings List
-  function renderFindings() {
-    if (!currentResult) return;
+  function renderFindingsList() {
+    const listEl = $('findings-list');
+    const all = lastResult?.findings || [];
+    const filtered = activeFilter === 'ALL' ? all : all.filter((f) => f.severity === activeFilter);
 
-    const sevFilter = filterSeverity.value;
-    const statusFilter = filterStatus.value;
-    const resFilter = filterResourceType ? filterResourceType.value : 'ALL';
-    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
-
-    let filtered = currentResult.findings;
-
-    if (sevFilter !== 'ALL') {
-      filtered = filtered.filter(f => f.severity === sevFilter);
-    }
-    if (statusFilter !== 'ALL') {
-      filtered = filtered.filter(f => f.status === statusFilter);
-    }
-    if (resFilter !== 'ALL') {
-      filtered = filtered.filter(f => f.resourceType === resFilter);
-    }
-    if (query) {
-      filtered = filtered.filter(f =>
-        (f.title && f.title.toLowerCase().includes(query)) ||
-        (f.id && f.id.toLowerCase().includes(query)) ||
-        (f.resourceId && f.resourceId.toLowerCase().includes(query)) ||
-        (f.ruleId && f.ruleId.toLowerCase().includes(query)) ||
-        (f.explanation && f.explanation.toLowerCase().includes(query))
-      );
-    }
-
-    if (resultsCount) {
-      resultsCount.textContent = `Showing ${filtered.length} of ${currentResult.findings.length} findings`;
-    }
-
-    if (filtered.length === 0) {
-      findingsContainer.innerHTML = `
-        <div class="no-findings">
-          <div class="clean-shield-icon">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-          </div>
-          <h3>${currentResult.findings.length === 0 ? 'All Security Checks Passed!' : 'No Matching Findings Found'}</h3>
-          <p>${currentResult.findings.length === 0 ? 'Congratulations! No configuration vulnerabilities or compliance drifts were detected in this profile.' : 'Try adjusting or resetting your search and filter criteria.'}</p>
-        </div>
-      `;
+    if (!filtered.length) {
+      listEl.innerHTML = all.length
+        ? `<div class="clean-state">No ${escapeHtml(activeFilter)} findings in this scan.</div>`
+        : '<div class="clean-state">✅ Zero security issues or leaked secrets detected! Looks clean.</div>';
       return;
     }
 
-    if (currentViewMode === 'table') {
-      renderTableView(filtered);
-    } else {
-      renderCardsView(filtered);
-    }
-  }
-
-  // Render Detailed Cards View
-  function renderCardsView(findings) {
-    findingsContainer.innerHTML = findings.map((f, i) => `
-      <div class="finding-card severity-${f.severity} finding-details-toggle" data-id="${escapeHtml(f.id)}" style="animation-delay:${Math.min(i * 0.03, 0.4)}s">
-        <div class="finding-header">
-          <div class="finding-title-group">
+    listEl.innerHTML = filtered
+      .map((f) => {
+        const loc = f.file ? `${f.file}${f.line ? `:L${f.line}` : ''}` : f.resourceId || '';
+        const evidence = f.evidence
+          ? `<div class="evidence-box">Detected: ${escapeHtml(f.evidence)}</div>`
+          : '';
+        return `
+        <article class="finding-card sev-${escapeHtml(f.severity)}">
+          <div class="finding-top">
+            <span class="sev-badge ${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
             <span class="finding-title">${escapeHtml(f.title)}</span>
+            <span class="finding-loc">${escapeHtml(loc)}</span>
           </div>
-          <div class="finding-badges">
-            <span class="badge badge-${f.severity}">${f.severity}</span>
-            <span class="badge badge-${f.status}" id="badgeStatus-${escapeHtml(f.id)}">${f.status}</span>
-            <button type="button" class="btn-toggle-status" data-id="${escapeHtml(f.id)}">
-              ${f.status === 'OPEN' ? '✓ Mark Resolved' : '↺ Reopen'}
-            </button>
-          </div>
-        </div>
-
-        <div class="finding-meta">
-          <span class="meta-chip">
-            <strong>ID:</strong>
-            <code>${escapeHtml(f.id)}</code>
-          </span>
-          <span class="meta-chip">
-            <strong>Resource:</strong>
-            <span>${escapeHtml(f.resourceType)} / ${escapeHtml(f.resourceId)}</span>
-          </span>
-          <span class="meta-chip">
-            <strong>Rule:</strong>
-            <code>${escapeHtml(f.ruleId)}</code>
-          </span>
-        </div>
-
-        <div class="finding-sections-grid">
-          <div class="finding-section">
-            <div class="finding-section-title">
-              <div class="finding-section-title-left">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-                Explanation
-              </div>
-            </div>
-            <p>${escapeHtml(f.explanation)}</p>
-          </div>
-
-          <div class="finding-section">
-            <div class="finding-section-title">
-              <div class="finding-section-title-left">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                Potential Impact
-              </div>
-            </div>
-            <p>${escapeHtml(f.impact)}</p>
-          </div>
-
-          <div class="finding-section finding-section-remediation">
-            <div class="finding-section-title">
-              <div class="finding-section-title-left">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
-                Recommended Remediation
-              </div>
-              <button type="button" class="btn-copy-remed" data-remed="${escapeHtml(f.remediation)}">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                Copy Playbook
-              </button>
-            </div>
-            <div class="remediation-box">${escapeHtml(f.remediation)}</div>
-          </div>
-        </div>
-      </div>
-    `).join('');
-
-    bindFindingActions();
+          <p class="finding-desc">${escapeHtml(f.explanation || '')}</p>
+          ${evidence}
+          <p class="finding-desc"><strong>Impact:</strong> ${escapeHtml(f.impact || '—')}</p>
+          <div class="fix-box"><strong>Fix:</strong> ${escapeHtml(f.remediation || 'Review and tighten this configuration.')}</div>
+        </article>`;
+      })
+      .join('');
   }
 
-  // Render Compact Table View
-  function renderTableView(findings) {
-    findingsContainer.innerHTML = `
-      <div class="findings-table-wrapper">
-        <table class="findings-table">
-          <thead>
-            <tr>
-              <th>Severity</th>
-              <th>Finding Title</th>
-              <th>Resource Type</th>
-              <th>Resource ID</th>
-              <th>Rule ID</th>
-              <th>Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${findings.map(f => `
-              <tr>
-                <td><span class="badge badge-${f.severity}">${f.severity}</span></td>
-                <td class="table-title">${escapeHtml(f.title)}</td>
-                <td>${escapeHtml(f.resourceType)}</td>
-                <td><span class="table-code">${escapeHtml(f.resourceId)}</span></td>
-                <td><span class="table-code">${escapeHtml(f.ruleId)}</span></td>
-                <td><span class="badge badge-${f.status}" id="badgeStatus-${escapeHtml(f.id)}">${f.status}</span></td>
-                <td>
-                  <button type="button" class="btn-toggle-status" data-id="${escapeHtml(f.id)}">
-                    ${f.status === 'OPEN' ? 'Resolve' : 'Reopen'}
-                  </button>
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    `;
-
-    bindFindingActions();
-  }
-
-  // Bind Actions Inside Rendered Findings
-  function bindFindingActions() {
-    // Copy Remediation Playbook
-    findingsContainer.querySelectorAll('.btn-copy-remed').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const text = btn.getAttribute('data-remed');
-        if (text) {
-          navigator.clipboard.writeText(text);
-          btn.innerHTML = '✓ Copied!';
-          setTimeout(() => {
-            btn.innerHTML = `
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              Copy Playbook
-            `;
-          }, 1800);
-          showToast('Remediation playbook copied to clipboard');
-        }
-      });
+  document.querySelectorAll('.filter-chip, .sev-stat').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeFilter = btn.dataset.filter || 'ALL';
+      syncFilterButtons();
+      renderFindingsList();
     });
-
-    // Toggle Status (OPEN <-> RESOLVED)
-    findingsContainer.querySelectorAll('.btn-toggle-status').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-id');
-        const finding = currentResult.findings.find(f => f.id === id);
-        if (finding) {
-          finding.status = finding.status === 'OPEN' ? 'RESOLVED' : 'OPEN';
-          showToast(`Finding ${id} marked as ${finding.status}`);
-          updateSummaryCounters();
-          renderPostureScore();
-          renderFindings();
-        }
-      });
-    });
-  }
-
-  // Export Reports
-  btnExportJSON.addEventListener('click', () => {
-    if (!currentResult) return;
-    downloadReport('json');
   });
 
-  btnExportCSV.addEventListener('click', () => {
-    if (!currentResult) return;
-    downloadReport('csv');
-  });
-
-  function downloadReport(format) {
-    const url = `/api/report/${currentResult.analysisId}?format=${format}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    showToast(`Downloading ${format.toUpperCase()} compliance report…`);
-  }
-
-  // New Scan Button
-  btnNewScan.addEventListener('click', () => {
-    currentResult = null;
-    selectedFile = null;
-    resultsSection.hidden = true;
-    uploadSection.hidden = false;
-    hideMsg();
-    fileInput.value = '';
-    if (filePreviewBar) filePreviewBar.hidden = true;
-    if (rawJsonInput) rawJsonInput.value = '';
-    filterSeverity.value = 'ALL';
-    filterStatus.value = 'ALL';
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
-
-  // UI Helper Functions
-  function showError(msg, details) {
-    let content = `<strong>❌ ${escapeHtml(msg)}</strong>`;
-    if (details && details.detail) {
-      content += `<div style="margin-top: 4px; font-size: 0.82rem; opacity: 0.9;">${escapeHtml(details.detail)}</div>`;
+  // Exports
+  $('copy-gitignore-btn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(recommendedGitignore || '.env\n.env.*\n!.env.example\n*.pem\n*.key\n');
+      showToast('Safe .gitignore copied to clipboard!');
+    } catch {
+      downloadFile('.gitignore', recommendedGitignore || '.env\n');
     }
-    if (details && Array.isArray(details.expectedKeys)) {
-      content += `<div style="margin-top: 6px; font-size: 0.8rem; opacity: 0.85;">Expected top-level resource keys: <code>${details.expectedKeys.join(', ')}</code></div>`;
-    }
-    errorMsg.innerHTML = content;
-    errorMsg.hidden = false;
-  }
+  });
 
-  function hideMsg() {
-    errorMsg.hidden = true;
-    loadingMsg.hidden = true;
-  }
+  $('export-md-btn').addEventListener('click', () => {
+    if (!lastResult) return;
+    const lines = [
+      `# CloudGuard Security Audit Report`,
+      `- **Target:** ${lastResult.target}`,
+      `- **Score:** ${lastResult.score}/100 (Grade ${lastResult.grade})`,
+      `- **Findings:** ${lastResult.summary?.total || 0}`,
+      `- **Date:** ${lastResult.timestamp}`,
+      '',
+      '## Findings',
+      ...(lastResult.findings || []).map(
+        (f) =>
+          `### [${f.severity}] ${f.title}\n- **Location:** ${f.file || f.resourceId}\n- **Evidence:** \`${f.evidence || 'N/A'}\`\n- **Impact:** ${f.impact}\n- **Fix:** ${f.remediation}\n`
+      ),
+    ];
+    downloadFile('cloudguard-security-report.md', lines.join('\n'), 'text/markdown;charset=utf-8');
+  });
 
-  function showLoading() {
-    loadingMsg.hidden = false;
-  }
+  $('export-json-btn').addEventListener('click', () => {
+    if (!lastResult) return;
+    downloadFile('cloudguard-security-report.json', JSON.stringify(lastResult, null, 2), 'application/json');
+  });
 
-  function hideLoading() {
-    loadingMsg.hidden = true;
-  }
+  $('print-pdf-btn').addEventListener('click', () => window.print());
 
-  function showToast(message) {
-    if (!toastContainer) return;
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.innerHTML = `
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-      <span>${escapeHtml(message)}</span>
-    `;
-    toastContainer.appendChild(toast);
-    setTimeout(() => {
-      toast.style.opacity = '0';
-      toast.style.transform = 'translateY(10px)';
-      setTimeout(() => toast.remove(), 250);
-    }, 2800);
-  }
-
-  function formatBytes(bytes) {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  }
-
-  function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.appendChild(document.createTextNode(str || ''));
-    return div.innerHTML;
-  }
+  loadSamples();
 })();
