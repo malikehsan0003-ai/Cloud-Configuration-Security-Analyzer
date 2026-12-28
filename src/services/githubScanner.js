@@ -24,11 +24,20 @@ const CANDIDATE_FILES = [
 ];
 
 function parseRepoInput(input = '') {
-  const cleaned = String(input || '').trim().replace(/\.git$/i, '').replace(/\/+$/, '');
-  const m = cleaned.match(/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)/i)
-    || cleaned.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
+  const cleaned = String(input || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '');
+  const m =
+    cleaned.match(/^https?:\/\/(?:www\.)?github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/.*)?$/i) ||
+    cleaned.match(/^github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/.*)?$/i) ||
+    cleaned.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
   if (!m) return null;
-  return { owner: m[1], repo: m[2] };
+  const owner = m[1];
+  const repo = m[2];
+  if (owner === '.' || owner === '..' || repo === '.' || repo === '..') return null;
+  return { owner, repo };
 }
 
 async function fetchText(url, ms = 5500) {
@@ -254,4 +263,12 @@ async function scanGitHubRepo(repoInput) {
   };
 }
 
-module.exports = { scanSingleFile, scanGitHubRepo, parseRepoInput };
+module.exports = {
+  scanSingleFile,
+  scanGitHubRepo,
+  parseRepoInput,
+  fetchText,
+  detectDefaultBranch,
+  isCloudConfigJson,
+  CANDIDATE_FILES,
+};

@@ -1,36 +1,38 @@
 # ─────────────────────────────────────────────────────────────
 # CloudGuard Security Analyzer — Dockerfile
-# Multi-stage build for small, secure production image.
+# Multi-stage hardened production build on Node 20 Alpine
 # ─────────────────────────────────────────────────────────────
 
-# ── Stage 1: Install dependencies ──────────────────────────
+# ── Stage 1: Install production dependencies ───────────────
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev && npm cache clean --force
 
-# ── Stage 2: Production image ─────────────────────────────
+# ── Stage 2: Hardened production runtime ───────────────────
 FROM node:20-alpine AS production
 WORKDIR /app
 
-# Security: run as non-root user
+LABEL org.opencontainers.image.title="CloudGuard Security Analyzer" \
+      org.opencontainers.image.description="Cloud, .env, Dockerfile, IaC & GitHub Repository Security Scanner" \
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.source="https://github.com/malikehsan0003-ai/Cloud-Configuration-Security-Analyzer"
+
+# Security: create dedicated non-root user and group
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
-# Copy dependencies and source
-COPY --from=deps /app/node_modules ./node_modules
-COPY package.json ./
-COPY src/ ./src/
-COPY public/ ./public/
-COPY samples/ ./samples/
-COPY scripts/ ./scripts/
+# Copy production dependencies and application source
+COPY --from=deps --chown=appuser:appgroup /app/node_modules ./node_modules
+COPY --chown=appuser:appgroup package.json ./
+COPY --chown=appuser:appgroup src/ ./src/
+COPY --chown=appuser:appgroup public/ ./public/
+COPY --chown=appuser:appgroup samples/ ./samples/
+COPY --chown=appuser:appgroup scripts/ ./scripts/
 
-# Set ownership
-RUN chown -R appuser:appgroup /app
 USER appuser
 
-# Environment
-ENV NODE_ENV=production
-ENV PORT=3000
+ENV NODE_ENV=production \
+    PORT=3000
 
 EXPOSE 3000
 

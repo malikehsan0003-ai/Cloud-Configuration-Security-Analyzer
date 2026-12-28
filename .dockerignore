@@ -1,9 +1,14 @@
 node_modules
-npm-debug.log
+npm-debug.log*
 .git
+.github
 .gitignore
 *.md
 health-check.log
-coverage/
+coverage
+tests
+assets
+.eslintrc.json
+docker-compose*.yml
 .env
 .env.*

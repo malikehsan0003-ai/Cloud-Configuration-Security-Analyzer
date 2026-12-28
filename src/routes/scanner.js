@@ -3,6 +3,7 @@ const { v4: uuidv4 } = require('uuid');
 const { compareSeverity, SEVERITY } = require('../analyzer/severity');
 const { scanSingleFile, scanGitHubRepo } = require('../services/githubScanner');
 const { computeSecurityScore, RECOMMENDED_GITIGNORE } = require('../analyzer/scanners/scoreCalculator');
+const { validateRequest, schemas } = require('../middleware/validation');
 
 const router = express.Router();
 
@@ -79,70 +80,108 @@ const DEMO_SAMPLES = [
   },
 ];
 
+function buildScanPayload({ findings, scannedFiles, target, mode }) {
+  findings.sort(compareSeverity);
+
+  const analysisId = uuidv4();
+  const timestamp = new Date().toISOString();
+  findings.forEach((f, i) => {
+    f.id = `${analysisId.slice(0, 8)}-F${String(i + 1).padStart(3, '0')}`;
+  });
+
+  const { score, grade } = computeSecurityScore(findings);
+  return {
+    analysisId,
+    timestamp,
+    target,
+    mode,
+    scannedFiles,
+    score,
+    grade,
+    recommendedGitignore: RECOMMENDED_GITIGNORE,
+    summary: {
+      total: findings.length,
+      bySeverity: {
+        [SEVERITY.CRITICAL]: findings.filter((f) => f.severity === SEVERITY.CRITICAL).length,
+        [SEVERITY.HIGH]: findings.filter((f) => f.severity === SEVERITY.HIGH).length,
+        [SEVERITY.MEDIUM]: findings.filter((f) => f.severity === SEVERITY.MEDIUM).length,
+        [SEVERITY.LOW]: findings.filter((f) => f.severity === SEVERITY.LOW).length,
+        [SEVERITY.INFO]: findings.filter((f) => f.severity === SEVERITY.INFO).length,
+      },
+      resourceTypes: [...new Set(findings.map((f) => f.resourceType))],
+      analyzedAt: timestamp,
+    },
+    findings,
+  };
+}
+
 router.get('/samples', (_req, res) => {
   res.json({ samples: DEMO_SAMPLES, recommendedGitignore: RECOMMENDED_GITIGNORE });
 });
 
-router.post('/text', (req, res, next) => {
-  try {
-    const { content = '', fileName = 'config.env' } = req.body || {};
-    const text = String(content || '');
-    if (!text.trim()) {
-      return res.status(400).json({ error: 'Please paste configuration, .env, Dockerfile, YAML, or JSON content to scan.' });
+router.post(
+  '/text',
+  validateRequest({ body: schemas.textScanSchema }),
+  (req, res, next) => {
+    try {
+      const { content, fileName } = req.body;
+      const findings = scanSingleFile(fileName, content);
+      const payload = buildScanPayload({
+        findings,
+        scannedFiles: [fileName],
+        target: fileName,
+        mode: 'text',
+      });
+      return res.status(200).json(payload);
+    } catch (err) {
+      return next(err);
     }
-    if (text.length > 350_000) {
-      return res.status(413).json({ error: 'Input is too large (max 350 KB).' });
-    }
-
-    const safeFileName = String(fileName || 'pasted-config').trim().slice(0, 80) || 'pasted-config';
-    const findings = scanSingleFile(safeFileName, text);
-    findings.sort(compareSeverity);
-
-    const analysisId = uuidv4();
-    findings.forEach((f, i) => {
-      f.id = `${analysisId.slice(0, 8)}-F${String(i + 1).padStart(3, '0')}`;
-    });
-
-    const { score, grade } = computeSecurityScore(findings);
-    return res.status(200).json({
-      analysisId,
-      timestamp: new Date().toISOString(),
-      target: safeFileName,
-      mode: 'text',
-      scannedFiles: [safeFileName],
-      score,
-      grade,
-      recommendedGitignore: RECOMMENDED_GITIGNORE,
-      summary: {
-        total: findings.length,
-        bySeverity: {
-          [SEVERITY.CRITICAL]: findings.filter((f) => f.severity === SEVERITY.CRITICAL).length,
-          [SEVERITY.HIGH]: findings.filter((f) => f.severity === SEVERITY.HIGH).length,
-          [SEVERITY.MEDIUM]: findings.filter((f) => f.severity === SEVERITY.MEDIUM).length,
-          [SEVERITY.LOW]: findings.filter((f) => f.severity === SEVERITY.LOW).length,
-          [SEVERITY.INFO]: findings.filter((f) => f.severity === SEVERITY.INFO).length,
-        },
-        resourceTypes: [...new Set(findings.map((f) => f.resourceType))],
-        analyzedAt: new Date().toISOString(),
-      },
-      findings,
-    });
-  } catch (err) {
-    return next(err);
   }
-});
+);
 
-router.post('/github', async (req, res, next) => {
-  try {
-    const { repoUrl = '' } = req.body || {};
-    if (!String(repoUrl || '').trim()) {
-      return res.status(400).json({ error: 'Please enter a public GitHub repository URL (e.g. https://github.com/owner/repo).' });
+router.post(
+  '/files',
+  validateRequest({ body: schemas.multiFileScanSchema }),
+  (req, res, next) => {
+    try {
+      const { files } = req.body;
+      const allFindings = [];
+      const scannedFiles = [];
+
+      for (const file of files) {
+        const safeName = file.fileName.slice(0, 80);
+        scannedFiles.push(safeName);
+        allFindings.push(...scanSingleFile(safeName, file.content));
+      }
+
+      const payload = buildScanPayload({
+        findings: allFindings,
+        scannedFiles,
+        target: scannedFiles.length === 1 ? scannedFiles[0] : `${scannedFiles.length} files`,
+        mode: 'files',
+      });
+      return res.status(200).json(payload);
+    } catch (err) {
+      return next(err);
     }
-    const result = await scanGitHubRepo(repoUrl);
-    return res.status(200).json(result);
-  } catch (err) {
-    return res.status(400).json({ error: err.message || 'Could not scan GitHub repository.' });
   }
-});
+);
+
+router.post(
+  '/github',
+  validateRequest({ body: schemas.githubScanSchema }),
+  async (req, res) => {
+    try {
+      const { repoUrl } = req.body;
+      const result = await scanGitHubRepo(repoUrl);
+      return res.status(200).json(result);
+    } catch (err) {
+      return res.status(400).json({
+        error: err.message || 'Could not scan GitHub repository.',
+        details: {},
+      });
+    }
+  }
+);
 
 module.exports = router;

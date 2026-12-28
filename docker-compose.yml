@@ -1,0 +1,28 @@
+services:
+  cloudguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cloudguard-security-analyzer:1.0.0
+    container_name: cloudguard-security-analyzer
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-check.js", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      com.cloudguard.service: "security-analyzer"
+      com.cloudguard.environment: "production"

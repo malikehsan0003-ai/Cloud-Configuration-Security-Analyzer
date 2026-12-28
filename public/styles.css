@@ -88,6 +88,8 @@ html, body {
   color: var(--cyan);
 }
 .pill.live { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.1); }
+.pill-link { text-decoration: none; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.pill-link:hover { border-color: var(--accent); background: rgba(16, 185, 129, 0.14); color: #6ee7b7; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 /* Container & Panels */
@@ -383,6 +385,8 @@ html, body {
   color: var(--muted);
   border-top: 1px solid var(--border);
 }
+.footer-link { color: var(--cyan); text-decoration: none; }
+.footer-link:hover { text-decoration: underline; }
 
 .toast {
   position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 40;
